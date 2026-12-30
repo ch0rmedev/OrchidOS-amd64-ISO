@@ -1,45 +1,66 @@
+
 name: Build OrchidOS ISO
 
 on:
   workflow_dispatch:
   push:
-    branches: [main]
-    paths:
-      - ".github/workflows/**"
-      - "config/**"
-      - "scripts/**"
+    branches:
+      - main
 
 permissions:
   contents: read
 
 jobs:
   build:
-    # GitHub-hosted runner; no self-hosted runner is required.
     runs-on: ubuntu-24.04
     timeout-minutes: 360
+
     steps:
-      - name: Check out source
+      - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install live-build tools
+      - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y live-build debootstrap squashfs-tools xorriso \
-            isolinux syslinux-common
+          sudo apt-get install -y \
+            live-build \
+            debootstrap \
+            squashfs-tools \
+            xorriso \
+            isolinux \
+            syslinux-common
 
-      - name: Build live ISO
+      - name: Configure Debian live system
         run: |
-          sudo lb config
+          sudo lb config \
+            --mode debian \
+            --distribution bookworm \
+            --architectures amd64 \
+            --binary-images iso \
+            --debian-installer false \
+            --archive-areas "main contrib non-free non-free-firmware" \
+            --mirror-bootstrap http://deb.debian.org/debian \
+            --mirror-chroot http://deb.debian.org/debian \
+            --mirror-binary http://deb.debian.org/debian \
+            --bootappend-live "boot=live components username=user hostname=orchidos"
+
+      - name: Build OrchidOS
+        run: |
+          set -o pipefail
           sudo lb build 2>&1 | tee build.log
 
-      - name: Find and rename ISO
+      - name: Prepare ISO
         run: |
-          ISO="$(find . -maxdepth 1 -type f -name '*.iso' -print -quit)"
-          test -n "$ISO"
-          mv "$ISO" OrchidOS-amd64.iso
+          ISO=$(find . -maxdepth 1 -type f -name "*.iso" -print -quit)
+          if [ -z "$ISO" ]; then
+            echo "ERROR: ISO was not generated"
+            exit 1
+          fi
+          sudo cp "$ISO" OrchidOS-amd64.iso
+          sudo chown "$USER:$USER" OrchidOS-amd64.iso
           sha256sum OrchidOS-amd64.iso > OrchidOS-amd64.iso.sha256
 
-      - name: Upload ISO artifact
+      - name: Upload OrchidOS ISO
         uses: actions/upload-artifact@v4
         with:
           name: OrchidOS-amd64-ISO
