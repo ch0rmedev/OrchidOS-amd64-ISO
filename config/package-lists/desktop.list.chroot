@@ -1,0 +1,32 @@
+# Desktop and graphical session
+task-xfce-desktop
+lightdm
+lightdm-gtk-greeter
+xfce4-whiskermenu-plugin
+xfce4-goodies
+plank
+thunar-archive-plugin
+thunar-volman
+network-manager-gnome
+pavucontrol
+mousepad
+ristretto
+
+# Browser, apps and package support
+firefox-esr
+flatpak
+gnome-software
+gnome-software-plugin-flatpak
+file-roller
+curl
+wget
+git
+sudo
+vim-tiny
+
+# macOS-inspired visual styling (open-source packages)
+arc-theme
+papirus-icon-theme
+fonts-inter
+fonts-noto
+fonts-noto-color-emoji

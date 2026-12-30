@@ -1,0 +1,46 @@
+#!/bin/sh
+set -e
+
+# Set a clean, macOS-inspired XFCE session without copying Apple artwork.
+mkdir -p /etc/skel/.config/xfce4/xfconf/xfce-perchannel-xml
+cat > /etc/skel/.config/xfce4/xfconf/xfce-perchannel-xml/xsettings.xml <<'EOF'
+<?xml version="1.0" encoding="UTF-8"?>
+<channel name="xsettings" version="1.0">
+  <property name="Net" type="empty">
+    <property name="ThemeName" type="string" value="Arc-Darker"/>
+    <property name="IconThemeName" type="string" value="Papirus"/>
+  </property>
+  <property name="Gtk" type="empty">
+    <property name="FontName" type="string" value="Inter 10"/>
+    <property name="CursorThemeName" type="string" value="Adwaita"/>
+  </property>
+</channel>
+EOF
+
+# Put Plank in the user's autostart directory.
+mkdir -p /etc/skel/.config/autostart
+cat > /etc/skel/.config/autostart/plank.desktop <<'EOF'
+[Desktop Entry]
+Type=Application
+Name=Dock
+Exec=plank
+X-GNOME-Autostart-enabled=true
+EOF
+
+# Flathub setup helper.
+mkdir -p /usr/local/bin
+cat > /usr/local/bin/enable-flathub <<'EOF'
+#!/bin/sh
+set -e
+flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+echo "Flathub is ready. Open GNOME Software or use flatpak to install apps."
+EOF
+chmod 755 /usr/local/bin/enable-flathub
+
+# Live user gets sudo access; live-build creates the user at boot.
+cat > /etc/skel/README-OrchidOS.txt <<'EOF'
+Welcome to OrchidOS.
+This is an independent Linux desktop inspired by the clean layout of macOS.
+It is not macOS and does not include Apple software or proprietary Apple artwork.
+Run: enable-flathub
+EOF
