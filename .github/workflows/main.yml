@@ -34,11 +34,24 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          # Live-build reads custom ISOLINUX assets from this config directory.
-          # Files placed in /root/isolinux on the runner are not its bootloader source.
-          BOOTLOADER_DIR="config/bootloaders/isolinux"
-          sudo mkdir -p "$BOOTLOADER_DIR"
-          ISOLINUX_BIN="$(dpkg -L isolinux | grep '/isolinux\.bin
+          # Live-build's binary_syslinux helper looks for these files in /root/isolinux.
+          sudo mkdir -p /root/isolinux
+          ISOLINUX_BIN="$(dpkg -L isolinux | grep -E '/isolinux\.bin$' | head -n 1)"
+          VESAMENU="$(find /usr/lib -type f -name vesamenu.c32 -print -quit)"
+          test -n "$ISOLINUX_BIN"
+          test -f "$ISOLINUX_BIN"
+          test -n "$VESAMENU"
+          test -f "$VESAMENU"
+          sudo cp "$ISOLINUX_BIN" /root/isolinux/isolinux.bin
+          sudo cp "$VESAMENU" /root/isolinux/vesamenu.c32
+          MODULE_DIR="$(dirname "$VESAMENU")"
+          for module in ldlinux.c32 libcom32.c32 libutil.c32; do
+            MODULE_PATH="$(find "$MODULE_DIR" /usr/lib/syslinux -type f -name "$module" -print -quit 2>/dev/null || true)"
+            if [ -n "$MODULE_PATH" ]; then
+              sudo cp "$MODULE_PATH" /root/isolinux/
+            fi
+          done
+          sudo ls -lh /root/isolinux
 
       - name: Fix Debian Contents index URL used by Live-build
         shell: bash
