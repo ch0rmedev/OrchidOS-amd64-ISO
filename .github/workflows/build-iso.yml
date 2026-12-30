@@ -3,16 +3,18 @@ name: Build OrchidOS ISO
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches:
+      - main
     paths:
       - "config/**"
-      - ".github/workflows/build-orchidos.yml"
+      - ".github/workflows/build-iso.yml"
 
 permissions:
   contents: read
 
 jobs:
   build:
+    name: Build OrchidOS (Debian Bookworm, amd64)
     runs-on: ubuntu-24.04
     timeout-minutes: 360
 
@@ -23,10 +25,179 @@ jobs:
       - name: Install build tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y live-build debootstrap squashfs-tools xorriso isolinux syslinux-common debian-archive-keyring
+          sudo apt-get install -y \
+            live-build \
+            debootstrap \
+            squashfs-tools \
+            xorriso \
+            isolinux \
+            syslinux-common \
+            debian-archive-keyring \
+            ca-certificates
 
       - name: Clean generated build state
         run: |
           sudo lb clean --purge || true
           sudo rm -rf config/chroot config/binary
           mkdir -p config/package-lists config/hooks/normal
+
+      - name: Create OrchidOS package list
+        shell: bash
+        run: |
+          cat > config/package-lists/orchidos.list.chroot <<'EOF'
+          live-boot
+          live-config
+          systemd-sysv
+          task-xfce-desktop
+          xfce4
+          xfce4-goodies
+          lightdm
+          network-manager
+          network-manager-gnome
+          firefox-esr
+          flatpak
+          gnome-software
+          gnome-software-plugin-flatpak
+          plank
+          thunar
+          thunar-archive-plugin
+          thunar-volman
+          gvfs
+          gvfs-backends
+          pavucontrol
+          mousepad
+          policykit-1
+          sudo
+          curl
+          wget
+          unzip
+          arc-theme
+          papirus-icon-theme
+          fonts-inter
+          fonts-noto
+          firmware-linux
+          firmware-linux-nonfree
+          firmware-iwlwifi
+          firmware-realtek
+          firmware-atheros
+          firmware-misc-nonfree
+          EOF
+
+      - name: Create OrchidOS desktop setup hook
+        shell: bash
+        run: |
+          cat > config/hooks/normal/010-orchidos.hook.chroot <<'HOOK'
+          #!/bin/sh
+          set -eu
+
+          # Enable NetworkManager for Wi-Fi and wired networking.
+          systemctl enable NetworkManager.service || true
+
+          # Add Flathub for the live desktop user.
+          install -d /etc/skel/.local/share
+          flatpak remote-add --system --if-not-exists flathub \
+            https://dl.flathub.org/repo/flathub.flatpakrepo || true
+
+          # Set a consistent OrchidOS GTK appearance for new users.
+          install -d /etc/skel/.config/gtk-3.0
+          cat > /etc/skel/.config/gtk-3.0/settings.ini <<'SETTINGS'
+          [Settings]
+          gtk-theme-name=Arc-Dark
+          gtk-icon-theme-name=Papirus
+          gtk-font-name=Inter 10
+          gtk-application-prefer-dark-theme=1
+          SETTINGS
+
+          # Start Plank automatically in the XFCE session.
+          install -d /etc/xdg/autostart
+          cat > /etc/xdg/autostart/orchidos-plank.desktop <<'DESKTOP'
+          [Desktop Entry]
+          Type=Application
+          Name=OrchidOS Dock
+          Comment=OrchidOS desktop dock
+          Exec=plank
+          OnlyShowIn=XFCE;
+          X-GNOME-Autostart-enabled=true
+          DESKTOP
+
+          # Create a simple OrchidOS wallpaper.
+          install -d /usr/share/backgrounds/orchidos
+          cat > /usr/share/backgrounds/orchidos/orchid-gradient.svg <<'SVG'
+          <svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1080" viewBox="0 0 1920 1080">
+            <defs>
+              <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0" stop-color="#171b35"/>
+                <stop offset="0.52" stop-color="#493b70"/>
+                <stop offset="1" stop-color="#c17c9d"/>
+              </linearGradient>
+              <radialGradient id="glow">
+                <stop offset="0" stop-color="#f7d9e8" stop-opacity=".45"/>
+                <stop offset="1" stop-color="#f7d9e8" stop-opacity="0"/>
+              </radialGradient>
+            </defs>
+            <rect width="1920" height="1080" fill="url(#bg)"/>
+            <circle cx="1450" cy="260" r="620" fill="url(#glow)"/>
+            <path d="M0 850 C420 650 650 1100 1100 850 S1600 650 1920 820 V1080 H0Z" fill="#171b35" opacity=".22"/>
+          </svg>
+          SVG
+
+          # Make the wallpaper available as the default XFCE background.
+          install -d /usr/share/xfce4/backdrops
+          cp /usr/share/backgrounds/orchidos/orchid-gradient.svg \
+            /usr/share/xfce4/backdrops/orchid-gradient.svg
+          HOOK
+          chmod +x config/hooks/normal/010-orchidos.hook.chroot
+
+      - name: Configure live-build
+        run: |
+          sudo lb config \
+            --mode debian \
+            --distribution bookworm \
+            --architectures amd64 \
+            --binary-images iso \
+            --debian-installer false \
+            --archive-areas "main contrib non-free non-free-firmware" \
+            --mirror-bootstrap http://deb.debian.org/debian \
+            --mirror-chroot http://deb.debian.org/debian \
+            --mirror-binary http://deb.debian.org/debian \
+            --security false \
+            --apt-recommends true \
+            --bootappend-live "boot=live components quiet splash"
+
+      - name: Build OrchidOS ISO
+        run: |
+          sudo lb build 2>&1 | tee build.log
+
+      - name: Prepare ISO artifact
+        shell: bash
+        run: |
+          set -euo pipefail
+          ISO_PATH="$(find . -type f -name '*.iso' -not -path './.git/*' -print -quit)"
+          if [ -z "$ISO_PATH" ]; then
+            echo "No ISO was produced. Showing build output files:"
+            find . -maxdepth 4 -type f | sort | tail -200
+            exit 1
+          fi
+          sudo cp "$ISO_PATH" OrchidOS-amd64.iso
+          sudo chown "$USER":"$USER" OrchidOS-amd64.iso
+          sha256sum OrchidOS-amd64.iso > OrchidOS-amd64.iso.sha256
+          ls -lh OrchidOS-amd64.iso OrchidOS-amd64.iso.sha256
+
+      - name: Upload OrchidOS ISO
+        uses: actions/upload-artifact@v4
+        with:
+          name: OrchidOS-amd64-ISO
+          path: |
+            OrchidOS-amd64.iso
+            OrchidOS-amd64.iso.sha256
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload build log if the build fails
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: OrchidOS-build-log
+          path: build.log
+          if-no-files-found: ignore
+          retention-days: 7
