@@ -1,0 +1,50 @@
+name: Build OrchidOS ISO
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/**"
+      - "config/**"
+      - "scripts/**"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    # GitHub-hosted runner; no self-hosted runner is required.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Install live-build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y live-build debootstrap squashfs-tools xorriso \
+            isolinux syslinux-common
+
+      - name: Build live ISO
+        run: |
+          sudo lb config
+          sudo lb build 2>&1 | tee build.log
+
+      - name: Find and rename ISO
+        run: |
+          ISO="$(find . -maxdepth 1 -type f -name '*.iso' -print -quit)"
+          test -n "$ISO"
+          mv "$ISO" OrchidOS-amd64.iso
+          sha256sum OrchidOS-amd64.iso > OrchidOS-amd64.iso.sha256
+
+      - name: Upload ISO artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: OrchidOS-amd64-ISO
+          path: |
+            OrchidOS-amd64.iso
+            OrchidOS-amd64.iso.sha256
+          if-no-files-found: error
+          compression-level: 0
