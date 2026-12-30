@@ -50,6 +50,22 @@ jobs:
           done
           sudo ls -lh /root/isolinux
 
+      - name: Fix Debian Contents index URL used by Live-build
+        shell: bash
+        run: |
+          set -euo pipefail
+          SCRIPT="/usr/lib/live/build/lb_chroot_linux-image"
+          if [ ! -f "$SCRIPT" ]; then
+            SCRIPT="$(find /usr -type f -name lb_chroot_linux-image -print -quit)"
+          fi
+          test -n "$SCRIPT"
+          test -f "$SCRIPT"
+          echo "Patching $SCRIPT"
+          sudo sed -i 's|/dists/${LB_PARENT_DISTRIBUTION}/Contents-|/dists/${LB_PARENT_DISTRIBUTION}/main/Contents-|g' "$SCRIPT"
+          sudo sed -i 's|/dists/${LB_DISTRIBUTION}/Contents-|/dists/${LB_DISTRIBUTION}/main/Contents-|g' "$SCRIPT"
+          grep -n 'Contents-' "$SCRIPT"
+          grep -q '/main/Contents-' "$SCRIPT"
+
       - name: Configure OrchidOS
         shell: bash
         run: |
