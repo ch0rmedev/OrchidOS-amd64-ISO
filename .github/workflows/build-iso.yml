@@ -49,11 +49,12 @@ jobs:
           set -o pipefail
           sudo lb build 2>&1 | tee build.log
 
-      - name: Clean previous live-build configuration
+      - name: Prepare ISO
         run: |
-          sudo lb clean --purge || true
-          sudo rm -rf config/chroot config/binary
-
+          ISO=$(find . -maxdepth 1 -type f -name "*.iso" -print -quit)
+          if [ -z "$ISO" ]; then
+            echo "ERROR: ISO was not generated"
+            exit 1
           fi
           sudo cp "$ISO" OrchidOS-amd64.iso
           sudo chown "$USER:$USER" OrchidOS-amd64.iso
