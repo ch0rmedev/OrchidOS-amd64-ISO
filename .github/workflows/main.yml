@@ -16,70 +16,45 @@ jobs:
   build:
     name: Build OrchidOS ISO
     runs-on: ubuntu-24.04
-    timeout-minutes: 360
+    timeout-minutes: 240
 
     steps:
-      - name: Checkout repository
+      - name: Check out source
         uses: actions/checkout@v4
 
       - name: Install build tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y \
-            live-build debootstrap squashfs-tools xorriso isolinux \
-            syslinux-common syslinux-utils debian-archive-keyring \
-            ca-certificates curl git
+          sudo apt-get install -y --no-install-recommends \
+            live-build debootstrap squashfs-tools xorriso \
+            grub-efi-amd64-bin grub2-common mtools dosfstools \
+            debian-archive-keyring ca-certificates curl
 
-      - name: Fix Debian Contents index URL used by Live-build
-        shell: bash
+      - name: Configure clean Debian live image
         run: |
-          set -euo pipefail
-          SCRIPT="/usr/lib/live/build/lb_chroot_linux-image"
-          if [ ! -f "$SCRIPT" ]; then
-            SCRIPT="$(find /usr -type f -name lb_chroot_linux-image -print -quit)"
-          fi
-          test -n "$SCRIPT"
-          test -f "$SCRIPT"
-          echo "Patching $SCRIPT"
-          sudo sed -i 's|/dists/${LB_PARENT_DISTRIBUTION}/Contents-|/dists/${LB_PARENT_DISTRIBUTION}/main/Contents-|g' "$SCRIPT"
-          sudo sed -i 's|/dists/${LB_DISTRIBUTION}/Contents-|/dists/${LB_DISTRIBUTION}/main/Contents-|g' "$SCRIPT"
-          grep -n 'Contents-' "$SCRIPT"
-          grep -q '/main/Contents-' "$SCRIPT"
-
-      - name: Configure OrchidOS
-        shell: bash
-        run: |
-          set -euo pipefail
+          set -eux
+          sudo lb clean --purge || true
           sudo lb config \
             --mode debian \
             --distribution bookworm \
             --architectures amd64 \
             --binary-images iso-hybrid \
+            --bootloaders grub-efi \
             --debian-installer false \
             --archive-areas "main contrib non-free non-free-firmware" \
-            --mirror-bootstrap http://deb.debian.org/debian \
-            --mirror-chroot http://deb.debian.org/debian \
-            --mirror-binary http://deb.debian.org/debian \
-            --security false \
-            --apt-indices false \
+            --mirror-bootstrap https://deb.debian.org/debian \
+            --mirror-chroot https://deb.debian.org/debian \
+            --mirror-binary https://deb.debian.org/debian \
+            --security true \
+            --updates true \
             --apt-recommends true \
+            --apt-indices false \
             --bootappend-live "boot=live components quiet splash"
 
-      - name: Add Debian security repository
-        shell: bash
+      - name: Define desktop packages
         run: |
-          set -euo pipefail
-          sudo mkdir -p config/archives
-          sudo tee config/archives/security.list.chroot > /dev/null <<'EOF'
-          deb http://security.debian.org/debian-security bookworm-security main contrib non-free non-free-firmware
-          EOF
-
-      - name: Create OrchidOS package list
-        shell: bash
-        run: |
-          set -euo pipefail
-          sudo mkdir -p config/package-lists
-          sudo tee config/package-lists/orchidos.list.chroot > /dev/null <<'EOF'
+          sudo install -d config/package-lists
+          sudo tee config/package-lists/orchidos.list.chroot >/dev/null <<'EOF'
           live-boot
           live-config
           systemd-sysv
@@ -122,41 +97,20 @@ jobs:
           firmware-realtek
           firmware-atheros
           firmware-misc-nonfree
-          isolinux
-          syslinux
-          syslinux-common
           EOF
 
-      - name: Configure OrchidOS desktop
+      - name: Configure OrchidOS desktop and installer
         shell: bash
         run: |
-          set -euo pipefail
-          sudo mkdir -p config/hooks/normal
-          sudo tee config/hooks/normal/0200-orchidos.hook.chroot > /dev/null <<'EOF'
+          set -euxo pipefail
+          sudo install -d config/hooks/normal
+          sudo tee config/hooks/normal/0200-orchidos.hook.chroot >/dev/null <<'HOOK'
           #!/bin/bash
           set -e
           systemctl enable NetworkManager || true
+          flatpak remote-add --system --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo || true
 
-          # Debian's current Syslinux packages install these files under /usr/lib,
-          # while live-build's legacy links expect them under /lib/syslinux.
-          mkdir -p /lib/syslinux
-          ISOLINUX_BIN="$(find /usr/lib -type f -path '*/ISOLINUX/isolinux.bin' -print -quit)"
-          test -n "$ISOLINUX_BIN"
-          cp "$ISOLINUX_BIN" /lib/syslinux/isolinux.bin
-          BIOS_MODULE_DIR="$(find /usr/lib -type d -path '*/syslinux/modules/bios' -print -quit)"
-          test -n "$BIOS_MODULE_DIR"
-          for module in vesamenu.c32 ldlinux.c32 libcom32.c32 libutil.c32; do
-            MODULE_PATH="$(find "$BIOS_MODULE_DIR" -maxdepth 1 -type f -name "$module" -print -quit)"
-            if [ -n "$MODULE_PATH" ]; then
-              cp "$MODULE_PATH" "/lib/syslinux/$module"
-            fi
-          done
-          test -s /lib/syslinux/isolinux.bin
-          test -s /lib/syslinux/vesamenu.c32
-
-          flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo || true
-
-          mkdir -p /etc/skel/.config/gtk-3.0
+          install -d /etc/skel/.config/gtk-3.0
           cat > /etc/skel/.config/gtk-3.0/settings.ini <<'SETTINGS'
           [Settings]
           gtk-theme-name=Arc-Dark
@@ -165,7 +119,7 @@ jobs:
           gtk-application-prefer-dark-theme=true
           SETTINGS
 
-          mkdir -p /etc/skel/.config/xfce4/xfconf/xfce-perchannel-xml
+          install -d /etc/skel/.config/xfce4/xfconf/xfce-perchannel-xml
           cat > /etc/skel/.config/xfce4/xfconf/xfce-perchannel-xml/xsettings.xml <<'XML'
           <?xml version="1.0" encoding="UTF-8"?>
           <channel name="xsettings" version="1.0">
@@ -179,7 +133,7 @@ jobs:
           </channel>
           XML
 
-          mkdir -p /etc/skel/.config/autostart
+          install -d /etc/skel/.config/autostart
           cat > /etc/skel/.config/autostart/orchidos-dock.desktop <<'DESKTOP'
           [Desktop Entry]
           Type=Application
@@ -188,7 +142,7 @@ jobs:
           X-GNOME-Autostart-enabled=true
           DESKTOP
 
-          mkdir -p /etc/skel/Desktop
+          install -d /etc/skel/Desktop
           cat > /etc/skel/Desktop/Install-OrchidOS.desktop <<'DESKTOP'
           [Desktop Entry]
           Type=Application
@@ -201,123 +155,66 @@ jobs:
           DESKTOP
           chmod +x /etc/skel/Desktop/Install-OrchidOS.desktop
 
-          mkdir -p /etc/plymouth
-          cat > /etc/plymouth/plymouthd.conf <<'PLYMOUTH'
-          [Daemon]
-          Theme=spinner
-          ShowDelay=0
-          PLYMOUTH
-          plymouth-set-default-theme spinner || true
-          EOF
+          cat > /usr/local/bin/enable-flathub <<'SCRIPT'
+          #!/bin/sh
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          SCRIPT
+          chmod +x /usr/local/bin/enable-flathub
+          HOOK
           sudo chmod +x config/hooks/normal/0200-orchidos.hook.chroot
 
       - name: Add OrchidOS wallpaper
-        shell: bash
         run: |
-          set -euo pipefail
-          sudo mkdir -p config/includes.chroot/usr/share/backgrounds/orchidos
-          sudo tee config/includes.chroot/usr/share/backgrounds/orchidos/orchid-gradient.svg > /dev/null <<'SVG'
+          sudo install -d config/includes.chroot/usr/share/backgrounds/orchidos
+          sudo tee config/includes.chroot/usr/share/backgrounds/orchidos/orchid-gradient.svg >/dev/null <<'SVG'
           <svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1080">
             <defs>
-              <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-                <stop offset="0%" stop-color="#171c35"/>
-                <stop offset="48%" stop-color="#705caa"/>
-                <stop offset="100%" stop-color="#e5a9c7"/>
+              <linearGradient id="sky" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0" stop-color="#10172f"/>
+                <stop offset=".48" stop-color="#675d9c"/>
+                <stop offset="1" stop-color="#e5b6d0"/>
               </linearGradient>
-              <radialGradient id="glow">
-                <stop offset="0%" stop-color="#ffffff" stop-opacity=".42"/>
-                <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
+              <radialGradient id="light">
+                <stop offset="0" stop-color="#fff" stop-opacity=".48"/>
+                <stop offset="1" stop-color="#fff" stop-opacity="0"/>
               </radialGradient>
             </defs>
-            <rect width="1920" height="1080" fill="url(#bg)"/>
-            <circle cx="1420" cy="300" r="550" fill="url(#glow)"/>
-            <circle cx="480" cy="850" r="480" fill="url(#glow)"/>
+            <rect width="1920" height="1080" fill="url(#sky)"/>
+            <circle cx="1450" cy="280" r="620" fill="url(#light)"/>
+            <circle cx="400" cy="920" r="500" fill="url(#light)"/>
           </svg>
           SVG
 
-      - name: Build OrchidOS
+      - name: Build ISO
         shell: bash
         run: |
-          set -euo pipefail
-          # Live-build removes its temporary bootloader staging directory during
-          # chroot cleanup. Recreate it immediately before the binary stage starts.
-          sudo mkdir -p /root/isolinux
-          ISOLINUX_BIN="$(dpkg -L isolinux | grep -Ei '/isolinux\.bin
-
-      - name: Find and prepare ISO
-        shell: bash
-        run: |
-          set -euo pipefail
-          ISO_PATH="$(sudo find . -maxdepth 5 -type f -name '*.iso' -print -quit)"
-          if [ -z "$ISO_PATH" ]; then
-            echo "ERROR: No ISO was produced."
-            exit 1
-          fi
-          sudo cp "$ISO_PATH" OrchidOS-Live-USB-amd64.iso
-          sudo chown "$(id -u):$(id -g)" OrchidOS-Live-USB-amd64.iso
-          sha256sum OrchidOS-Live-USB-amd64.iso > OrchidOS-Live-USB-amd64.iso.sha256
-          ls -lh OrchidOS-Live-USB-amd64.iso
-
-      - name: Upload OrchidOS ISO
-        uses: actions/upload-artifact@v4
-        with:
-          name: OrchidOS-Live-USB-amd64
-          path: |
-            OrchidOS-Live-USB-amd64.iso
-            OrchidOS-Live-USB-amd64.iso.sha256
-          if-no-files-found: error
-          retention-days: 14
-
-      - name: Upload build log
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: OrchidOS-build-log
-          path: build.log
-          if-no-files-found: ignore
-          retention-days: 14
- | head -n 1)"
-          VESAMENU="$(find /usr/lib -type f -iname vesamenu.c32 -print -quit)"
-          test -n "$ISOLINUX_BIN" && test -f "$ISOLINUX_BIN"
-          test -n "$VESAMENU" && test -f "$VESAMENU"
-          sudo cp "$ISOLINUX_BIN" /root/isolinux/isolinux.bin
-          sudo cp "$VESAMENU" /root/isolinux/vesamenu.c32
-          MODULE_DIR="$(dirname "$VESAMENU")"
-          for module in ldlinux.c32 libcom32.c32 libutil.c32; do
-            MODULE_PATH="$(find "$MODULE_DIR" /usr/lib/syslinux -type f -name "$module" -print -quit 2>/dev/null || true)"
-            if [ -n "$MODULE_PATH" ]; then
-              sudo cp "$MODULE_PATH" /root/isolinux/
-            fi
-          done
-          sudo ls -lah /root/isolinux
-          set -o pipefail
+          set -euxo pipefail
           sudo lb build 2>&1 | tee build.log
 
-      - name: Find and prepare ISO
+      - name: Collect ISO and checksum
         shell: bash
         run: |
           set -euo pipefail
-          ISO_PATH="$(sudo find . -maxdepth 5 -type f -name '*.iso' -print -quit)"
+          ISO_PATH="$(find . -maxdepth 5 -type f -name '*.iso' -print -quit)"
           if [ -z "$ISO_PATH" ]; then
-            echo "ERROR: No ISO was produced."
+            echo "No ISO was created."
             exit 1
           fi
-          sudo cp "$ISO_PATH" OrchidOS-Live-USB-amd64.iso
-          sudo chown "$(id -u):$(id -g)" OrchidOS-Live-USB-amd64.iso
-          sha256sum OrchidOS-Live-USB-amd64.iso > OrchidOS-Live-USB-amd64.iso.sha256
-          ls -lh OrchidOS-Live-USB-amd64.iso
+          cp "$ISO_PATH" OrchidOS-amd64.iso
+          sha256sum OrchidOS-amd64.iso > OrchidOS-amd64.iso.sha256
+          ls -lh OrchidOS-amd64.iso OrchidOS-amd64.iso.sha256
 
-      - name: Upload OrchidOS ISO
+      - name: Upload bootable ISO
         uses: actions/upload-artifact@v4
         with:
-          name: OrchidOS-Live-USB-amd64
+          name: OrchidOS-amd64-ISO
           path: |
-            OrchidOS-Live-USB-amd64.iso
-            OrchidOS-Live-USB-amd64.iso.sha256
+            OrchidOS-amd64.iso
+            OrchidOS-amd64.iso.sha256
           if-no-files-found: error
           retention-days: 14
 
-      - name: Upload build log
+      - name: Upload build log if build fails
         if: always()
         uses: actions/upload-artifact@v4
         with:
