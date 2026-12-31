@@ -238,6 +238,58 @@ jobs:
       - name: Build OrchidOS
         shell: bash
         run: |
+          set -euo pipefail
+          # Live-build removes its temporary bootloader staging directory during
+          # chroot cleanup. Recreate it immediately before the binary stage starts.
+          sudo mkdir -p /root/isolinux
+          ISOLINUX_BIN="$(dpkg -L isolinux | grep -Ei '/isolinux\.bin
+
+      - name: Find and prepare ISO
+        shell: bash
+        run: |
+          set -euo pipefail
+          ISO_PATH="$(sudo find . -maxdepth 5 -type f -name '*.iso' -print -quit)"
+          if [ -z "$ISO_PATH" ]; then
+            echo "ERROR: No ISO was produced."
+            exit 1
+          fi
+          sudo cp "$ISO_PATH" OrchidOS-Live-USB-amd64.iso
+          sudo chown "$(id -u):$(id -g)" OrchidOS-Live-USB-amd64.iso
+          sha256sum OrchidOS-Live-USB-amd64.iso > OrchidOS-Live-USB-amd64.iso.sha256
+          ls -lh OrchidOS-Live-USB-amd64.iso
+
+      - name: Upload OrchidOS ISO
+        uses: actions/upload-artifact@v4
+        with:
+          name: OrchidOS-Live-USB-amd64
+          path: |
+            OrchidOS-Live-USB-amd64.iso
+            OrchidOS-Live-USB-amd64.iso.sha256
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: OrchidOS-build-log
+          path: build.log
+          if-no-files-found: ignore
+          retention-days: 14
+ | head -n 1)"
+          VESAMENU="$(find /usr/lib -type f -iname vesamenu.c32 -print -quit)"
+          test -n "$ISOLINUX_BIN" && test -f "$ISOLINUX_BIN"
+          test -n "$VESAMENU" && test -f "$VESAMENU"
+          sudo cp "$ISOLINUX_BIN" /root/isolinux/isolinux.bin
+          sudo cp "$VESAMENU" /root/isolinux/vesamenu.c32
+          MODULE_DIR="$(dirname "$VESAMENU")"
+          for module in ldlinux.c32 libcom32.c32 libutil.c32; do
+            MODULE_PATH="$(find "$MODULE_DIR" /usr/lib/syslinux -type f -name "$module" -print -quit 2>/dev/null || true)"
+            if [ -n "$MODULE_PATH" ]; then
+              sudo cp "$MODULE_PATH" /root/isolinux/
+            fi
+          done
+          sudo ls -lah /root/isolinux
           set -o pipefail
           sudo lb build 2>&1 | tee build.log
 
